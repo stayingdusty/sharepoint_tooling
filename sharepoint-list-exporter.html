@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SharePoint List Exporter</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 700px;
+            width: 100%;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+        
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 600;
+            font-size: 14px;
+        }
+        
+        input[type="text"],
+        select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 6px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+        
+        input[type="text"]:focus,
+        select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        select:disabled {
+            background-color: #f5f5f5;
+            cursor: not-allowed;
+        }
+        
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            margin-right: 10px;
+            margin-top: 10px;
+        }
+        
+        button:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .status {
+            margin-top: 20px;
+            padding: 12px;
+            border-radius: 6px;
+            font-size: 14px;
+            display: none;
+        }
+        
+        .status.info {
+            background-color: #e3f2fd;
+            color: #1976d2;
+            border-left: 4px solid #1976d2;
+        }
+        
+        .status.success {
+            background-color: #e8f5e9;
+            color: #388e3c;
+            border-left: 4px solid #388e3c;
+        }
+        
+        .status.error {
+            background-color: #ffebee;
+            color: #c62828;
+            border-left: 4px solid #c62828;
+        }
+        
+        .status.show {
+            display: block;
+        }
+        
+        code {
+            background-color: rgba(0, 0, 0, 0.1);
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+        }
+        
+        .format-group {
+            margin-top: 10px;
+        }
+        
+        .format-group label {
+            display: inline-block;
+            margin-right: 20px;
+            font-weight: normal;
+        }
+        
+        .format-group input[type="radio"] {
+            margin-right: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📊 SharePoint List Exporter</h1>
+        <p class="subtitle">Export list view data using your browser session</p>
+        
+        <div id="protocolWarning" class="status error" style="display: none; margin-bottom: 20px;">
+            <strong>⚠️ Local File Detected</strong><br>
+            This page must be served via HTTP (not file://). Options:<br>
+            1. Run: <code>python -m http.server 8000</code> or <code>npx serve</code><br>
+            2. Use a browser extension to disable CORS<br>
+            3. Upload this file to SharePoint and run it from there
+        </div>
+        
+        <div class="form-group">
+            <label for="siteUrl">SharePoint Site URL</label>
+            <input type="text" id="siteUrl" placeholder="https://yourtenant.sharepoint.com/sites/yoursite">
+        </div>
+        
+        <button id="loadListsBtn" onclick="loadLists()">Load Lists</button>
+        
+        <div class="form-group" style="margin-top: 20px;">
+            <label for="listSelect">Select List</label>
+            <select id="listSelect" disabled onchange="loadViews()">
+                <option value="">-- Select a list first --</option>
+            </select>
+        </div>
+        
+        <div class="form-group">
+            <label for="viewSelect">Select View</label>
+            <select id="viewSelect" disabled>
+                <option value="">-- Select a view first --</option>
+            </select>
+        </div>
+        
+        <div class="format-group">
+            <label>Export Format:</label>
+            <label>
+                <input type="radio" name="format" value="csv" checked> CSV
+            </label>
+            <label>
+                <input type="radio" name="format" value="json"> JSON
+            </label>
+        </div>
+        
+        <button id="exportBtn" onclick="exportData()" disabled>Export Data</button>
+        
+        <div id="status" class="status"></div>
+    </div>
+
+    <script>
+        let lists = [];
+        let views = [];
+        let selectedList = null;
+        let selectedView = null;
+
+        // Check if running from file:// protocol
+        window.addEventListener('DOMContentLoaded', function() {
+            if (window.location.protocol === 'file:') {
+                document.getElementById('protocolWarning').style.display = 'block';
+            }
+        });
+
+        function showStatus(message, type) {
+            const status = document.getElementById('status');
+            status.innerHTML = message; // Changed to innerHTML for better formatting
+            status.className = 'status ' + type + ' show';
+        }
+
+        function hideStatus() {
+            const status = document.getElementById('status');
+            status.classList.remove('show');
+        }
+
+        async function loadLists() {
+            const siteUrl = document.getElementById('siteUrl').value.trim();
+            
+            if (!siteUrl) {
+                showStatus('Please enter a SharePoint site URL', 'error');
+                return;
+            }
+
+            // Normalize URL
+            const baseUrl = siteUrl.replace(/\/$/, '');
+            
+            showStatus('Loading lists...', 'info');
+            document.getElementById('loadListsBtn').disabled = true;
+
+            try {
+                const response = await fetch(`${baseUrl}/_api/web/lists?$filter=Hidden eq false&$select=Title,Id,BaseTemplate`, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json;odata=verbose',
+                    },
+                    credentials: 'include'
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}<br>${errorText.substring(0, 200)}`);
+                }
+
+                const data = await response.json();
+                lists = data.d.results;
+
+                const listSelect = document.getElementById('listSelect');
+                listSelect.innerHTML = '<option value="">-- Select a list --</option>';
+                
+                lists.forEach((list, index) => {
+                    const option = document.createElement('option');
+                    option.value = index;
+                    option.textContent = list.Title;
+                    listSelect.appendChild(option);
+                });
+
+                listSelect.disabled = false;
+                showStatus(`Found ${lists.length} lists`, 'success');
+            } catch (error) {
+                let errorMsg = `Error loading lists: ${error.message}`;
+                
+                // Check for CORS or network errors
+                if (error.message.includes('Failed to fetch') || error.name === 'TypeError') {
+                    errorMsg = `<strong>Connection Error</strong><br>
+                        This is likely a CORS issue. Make sure:<br>
+                        1. You're not running from file:// (use a local server)<br>
+                        2. You're logged into SharePoint in this browser<br>
+                        3. The site URL is correct<br>
+                        <small>Original error: ${error.message}</small>`;
+                }
+                
+                showStatus(errorMsg, 'error');
+                console.error('Error:', error);
+            } finally {
+                document.getElementById('loadListsBtn').disabled = false;
+            }
+        }
+
+        async function loadViews() {
+            const listIndex = document.getElementById('listSelect').value;
+            
+            if (!listIndex) {
+                document.getElementById('viewSelect').disabled = true;
+                document.getElementById('exportBtn').disabled = true;
+                return;
+            }
+
+            selectedList = lists[listIndex];
+            const siteUrl = document.getElementById('siteUrl').value.trim().replace(/\/$/, '');
+            
+            showStatus('Loading views...', 'info');
+
+            try {
+                const response = await fetch(`${siteUrl}/_api/web/lists(guid'${selectedList.Id}')/views?$select=Title,Id,ViewFields`, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json;odata=verbose',
+                    },
+                    credentials: 'include'
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                views = data.d.results;
+
+                const viewSelect = document.getElementById('viewSelect');
+                viewSelect.innerHTML = '<option value="">-- Select a view --</option>';
+                
+                views.forEach((view, index) => {
+                    const option = document.createElement('option');
+                    option.value = index;
+                    option.textContent = view.Title;
+                    viewSelect.appendChild(option);
+                });
+
+                viewSelect.disabled = false;
+                document.getElementById('exportBtn').disabled = false;
+                showStatus(`Found ${views.length} views`, 'success');
+            } catch (error) {
+                showStatus(`Error loading views: ${error.message}`, 'error');
+                console.error('Error:', error);
+            }
+        }
+
+        async function exportData() {
+            const viewIndex = document.getElementById('viewSelect').value;
+            
+            if (!viewIndex) {
+                showStatus('Please select a view', 'error');
+                return;
+            }
+
+            selectedView = views[viewIndex];
+            const siteUrl = document.getElementById('siteUrl').value.trim().replace(/\/$/, '');
+            
+            showStatus('Fetching data...', 'info');
+            document.getElementById('exportBtn').disabled = true;
+
+            try {
+                // Get view fields
+                const viewFieldsResponse = await fetch(`${siteUrl}/_api/web/lists(guid'${selectedList.Id}')/views(guid'${selectedView.Id}')/ViewFields`, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json;odata=verbose',
+                    },
+                    credentials: 'include'
+                });
+
+                if (!viewFieldsResponse.ok) {
+                    throw new Error(`HTTP ${viewFieldsResponse.status}: ${viewFieldsResponse.statusText}`);
+                }
+
+                const viewFieldsData = await viewFieldsResponse.json();
+                const fieldNames = viewFieldsData.d.Items.results;
+
+                // Build $select parameter
+                const selectFields = fieldNames.length > 0 ? fieldNames.join(',') : '*';
+
+                // Fetch all items with pagination
+                let allItems = [];
+                let nextUrl = `${siteUrl}/_api/web/lists(guid'${selectedList.Id}')/items?$select=${selectFields}&$top=5000`;
+
+                while (nextUrl) {
+                    const itemsResponse = await fetch(nextUrl, {
+                        method: 'GET',
+                        headers: {
+                            'Accept': 'application/json;odata=verbose',
+                        },
+                        credentials: 'include'
+                    });
+
+                    if (!itemsResponse.ok) {
+                        throw new Error(`HTTP ${itemsResponse.status}: ${itemsResponse.statusText}`);
+                    }
+
+                    const itemsData = await itemsResponse.json();
+                    allItems = allItems.concat(itemsData.d.results);
+                    nextUrl = itemsData.d.__next || null;
+                }
+
+                if (allItems.length === 0) {
+                    showStatus('No items found in this list/view', 'info');
+                    document.getElementById('exportBtn').disabled = false;
+                    return;
+                }
+
+                // Get selected format
+                const format = document.querySelector('input[name="format"]:checked').value;
+
+                if (format === 'csv') {
+                    exportAsCSV(allItems, selectedList.Title, selectedView.Title);
+                } else {
+                    exportAsJSON(allItems, selectedList.Title, selectedView.Title);
+                }
+
+                showStatus(`Successfully exported ${allItems.length} items`, 'success');
+            } catch (error) {
+                showStatus(`Error exporting data: ${error.message}`, 'error');
+                console.error('Error:', error);
+            } finally {
+                document.getElementById('exportBtn').disabled = false;
+            }
+        }
+
+        function exportAsCSV(items, listTitle, viewTitle) {
+            if (items.length === 0) return;
+
+            // Get all unique column headers
+            const headers = new Set();
+            items.forEach(item => {
+                Object.keys(item).forEach(key => {
+                    if (!key.startsWith('__') && key !== 'odata.type' && key !== 'odata.id' && 
+                        key !== 'odata.etag' && key !== 'odata.editLink') {
+                        headers.add(key);
+                    }
+                });
+            });
+
+            const headerArray = Array.from(headers);
+
+            // Build CSV content
+            let csv = headerArray.join(',') + '\n';
+
+            items.forEach(item => {
+                const row = headerArray.map(header => {
+                    let value = item[header];
+                    
+                    if (value === null || value === undefined) {
+                        return '';
+                    }
+                    
+                    if (typeof value === 'object') {
+                        value = JSON.stringify(value);
+                    }
+                    
+                    // Escape quotes and wrap in quotes if contains comma, quote, or newline
+                    value = String(value).replace(/"/g, '""');
+                    if (value.includes(',') || value.includes('"') || value.includes('\n')) {
+                        value = `"${value}"`;
+                    }
+                    
+                    return value;
+                });
+                csv += row.join(',') + '\n';
+            });
+
+            // Download file
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            link.setAttribute('href', url);
+            link.setAttribute('download', `${listTitle}_${viewTitle}_${new Date().getTime()}.csv`);
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        function exportAsJSON(items, listTitle, viewTitle) {
+            // Clean up items - remove odata metadata
+            const cleanItems = items.map(item => {
+                const cleanItem = {};
+                Object.keys(item).forEach(key => {
+                    if (!key.startsWith('__') && key !== 'odata.type' && key !== 'odata.id' && 
+                        key !== 'odata.etag' && key !== 'odata.editLink') {
+                        cleanItem[key] = item[key];
+                    }
+                });
+                return cleanItem;
+            });
+
+            const jsonString = JSON.stringify(cleanItems, null, 2);
+
+            // Download file
+            const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            link.setAttribute('href', url);
+            link.setAttribute('download', `${listTitle}_${viewTitle}_${new Date().getTime()}.json`);
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+    </script>
+</body>
+</html>
